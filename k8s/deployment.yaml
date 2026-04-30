@@ -24,8 +24,8 @@ spec:
     spec:
       containers:
       - name: hackathon-app
-        image: hackathon-management-system:latest
-        imagePullPolicy: Always
+        image: hackathon-app:v1
+        imagePullPolicy: Never
         ports:
         - containerPort: 8080
           name: http
