@@ -1,0 +1,40 @@
+---
+- name: Rollback Hackathon Management System Deployment
+  hosts: k8s_master
+  become: yes
+  
+  vars:
+    app_name: hackathon-management-system
+    namespace: hackathon
+    previous_revision: "{{ previous_revision | default(0) }}"
+  
+  tasks:
+    - name: Rollback deployment
+      command: kubectl rollout undo deployment/hackathon-deployment -n {{ namespace }} --to-revision={{ previous_revision }}
+      when: previous_revision != "0"
+      register: rollback_result
+    
+    - name: Rollback to previous version (if no revision specified)
+      command: kubectl rollout undo deployment/hackathon-deployment -n {{ namespace }}
+      when: previous_revision == "0"
+      register: rollback_result
+    
+    - name: Display rollback result
+      debug:
+        var: rollback_result.stdout_lines
+    
+    - name: Wait for rollback to complete
+      command: kubectl rollout status deployment/hackathon-deployment -n {{ namespace }}
+      register: rollback_status
+    
+    - name: Display rollback status
+      debug:
+        var: rollback_status.stdout_lines
+    
+    - name: Verify pods are running
+      command: kubectl get pods -n {{ namespace }}
+      register: pods_status
+    
+    - name: Display pods status
+      debug:
+        var: pods_status.stdout_lines

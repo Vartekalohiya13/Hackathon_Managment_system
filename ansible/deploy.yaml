@@ -1,0 +1,121 @@
+---
+- name: Deploy Hackathon Management System to Kubernetes
+  hosts: k8s_master
+  become: yes
+  gather_facts: yes
+  
+  vars:
+    app_name: hackathon-management-system
+    namespace: hackathon
+    docker_image_tag: "{{ docker_image_tag | default('latest') }}"
+    k8s_manifests_path: "../k8s"
+  
+  tasks:
+    - name: Print deployment information
+      debug:
+        msg: "Deploying {{ app_name }} with tag {{ docker_image_tag }} to namespace {{ namespace }}"
+    
+    - name: Ensure kubectl is installed
+      command: kubectl version --client
+      register: kubectl_version
+      changed_when: false
+      
+    - name: Display kubectl version
+      debug:
+        var: kubectl_version.stdout_lines
+    
+    - name: Create Kubernetes namespace
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ namespace }}"
+            labels:
+              name: "{{ namespace }}"
+              environment: production
+      
+    - name: Copy Kubernetes manifests to master node
+      copy:
+        src: "{{ k8s_manifests_path }}/"
+        dest: "/tmp/k8s-manifests/"
+        mode: '0644'
+    
+    - name: Apply ConfigMap
+      kubernetes.core.k8s:
+        state: present
+        src: "/tmp/k8s-manifests/configmap.yaml"
+        namespace: "{{ namespace }}"
+    
+    - name: Apply Deployment
+      kubernetes.core.k8s:
+        state: present
+        src: "/tmp/k8s-manifests/deployment.yaml"
+        namespace: "{{ namespace }}"
+    
+    - name: Apply Service
+      kubernetes.core.k8s:
+        state: present
+        src: "/tmp/k8s-manifests/service.yaml"
+        namespace: "{{ namespace }}"
+    
+    - name: Apply HPA (Horizontal Pod Autoscaler)
+      kubernetes.core.k8s:
+        state: present
+        src: "/tmp/k8s-manifests/hpa.yaml"
+        namespace: "{{ namespace }}"
+      ignore_errors: yes
+    
+    - name: Wait for deployment to be ready
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        name: hackathon-deployment
+        namespace: "{{ namespace }}"
+      register: deployment_status
+      until: deployment_status.resources[0].status.readyReplicas | default(0) >= 1
+      retries: 30
+      delay: 10
+    
+    - name: Get deployment status
+      command: kubectl get deployments -n {{ namespace }}
+      register: deployment_output
+      changed_when: false
+    
+    - name: Display deployment status
+      debug:
+        var: deployment_output.stdout_lines
+    
+    - name: Get pods status
+      command: kubectl get pods -n {{ namespace }}
+      register: pods_output
+      changed_when: false
+    
+    - name: Display pods status
+      debug:
+        var: pods_output.stdout_lines
+    
+    - name: Get service information
+      command: kubectl get svc -n {{ namespace }}
+      register: service_output
+      changed_when: false
+    
+    - name: Display service information
+      debug:
+        var: service_output.stdout_lines
+    
+    - name: Get service endpoint
+      command: kubectl get svc hackathon-service -n {{ namespace }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+      register: service_ip
+      changed_when: false
+      ignore_errors: yes
+    
+    - name: Display application URL
+      debug:
+        msg: "Application is accessible at: http://{{ service_ip.stdout }}:80/api/hackathons/health"
+      when: service_ip.stdout != ""
+    
+    - name: Cleanup temporary files
+      file:
+        path: "/tmp/k8s-manifests/"
+        state: absent
